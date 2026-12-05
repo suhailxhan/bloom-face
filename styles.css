@@ -1,0 +1,32 @@
+/* Bloom Face - Developed by Suhail Khan */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { height: 100%; overflow: hidden; background: #07050a; font: 14px/1.4 system-ui, sans-serif; color: #f6ecf3; }
+
+#stage { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none; cursor: crosshair; }
+
+button {
+  font: inherit; color: inherit; cursor: pointer; padding: 10px 16px; border-radius: 999px;
+  background: rgba(30, 20, 34, .82); border: 1px solid rgba(255, 190, 225, .25);
+}
+button:hover { border-color: rgba(255, 190, 225, .7); }
+button.primary, button.live { background: #d9468f; border-color: #d9468f; }
+
+#bar, #looks {
+  position: fixed; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px);
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; transition: opacity .4s;
+}
+#bar { bottom: 12px; }
+#looks { top: 12px; }
+body.quiet #bar, body.quiet #looks { opacity: 0; pointer-events: none; }
+#looks button.on { background: #d9468f; border-color: #d9468f; }
+@media (max-width: 600px) { #bar button, #looks button { padding: 7px 11px; font-size: 12px; } }
+
+#crop {
+  position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 16px; background: rgba(7, 5, 10, .96); text-align: center;
+}
+#crop[hidden] { display: none; }
+#cropView { height: min(62vh, 640px); aspect-ratio: 9 / 16; max-width: 100%; border-radius: 14px; touch-action: none; cursor: grab; }
+#zoom { width: min(320px, 80%); accent-color: #d9468f; }
+#crop div { display: flex; gap: 10px; }

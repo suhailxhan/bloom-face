@@ -1,0 +1,162 @@
+// Bloom Face: shared engine (photo enhancement, colours, controls, upload, camera, recording).
+// Developed by Suhail Khan
+'use strict';
+
+const W = 1440, H = 2560;                       // QHD vertical
+const AW = 360, AH = 640;                       // analysis resolution
+const TAU = Math.PI * 2;
+const FACE = { x: W / 2, y: H * 0.43 };
+const $ = id => document.getElementById(id);
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const makeCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const rgb = (c, k = 1, add = 0) => `rgb(${c.map(v => Math.round(clamp(v * k + add, 0, 255))).join(',')})`;
+
+let seed = 7;
+const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+const PALETTES = [
+  { name: 'Natural', stops: null },
+  { name: 'Stargazer', stops: [[38, 6, 24], [128, 18, 72], [222, 62, 132], [250, 160, 192], [255, 242, 245]] },
+  { name: 'Blue', stops: [[6, 10, 36], [20, 42, 124], [36, 100, 220], [112, 184, 250], [234, 248, 255]] },
+  { name: 'Orchid', stops: [[26, 6, 42], [80, 18, 124], [160, 50, 204], [224, 130, 234], [253, 234, 255]] },
+  { name: 'Sunset', stops: [[30, 4, 14], [130, 10, 36], [232, 48, 40], [255, 150, 60], [255, 238, 196]] },
+];
+let paletteIndex = 1;
+
+function gradient(t, stops) {
+  const s = clamp(t) * (stops.length - 1), i = Math.min(stops.length - 2, s | 0), k = s - i;
+  return stops[i].map((v, j) => v + (stops[i + 1][j] - v) * k);
+}
+
+// colour of a point: the photo's own colour, or the palette mapped from its light and shade
+function shade(a, i, tone = a.tone[i]) {
+  const stops = PALETTES[paletteIndex].stops;
+  if (stops) return gradient(tone, stops);
+  const r = a.px[i * 4], g = a.px[i * 4 + 1], b = a.px[i * 4 + 2];
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  const gain = (16 + tone * 232) / Math.max(lum, 24);
+  return [r, g, b].map(v => clamp((lum + (v - lum) * 1.25) * gain, 0, 255));
+}
+
+const indexAt = (x, y) => clamp((y * AH / H) | 0, 0, AH - 1) * AW + clamp((x * AW / W) | 0, 0, AW - 1);
+
+// the portrait fades towards the edges and the bottom
+const frameFade = (x, y) => clamp((1.12 - Math.hypot((x - W / 2) / (W * 0.62), (y - H * 0.45) / (H * 0.50))) / 0.28);
+
+// ---------------------------------------------------------------- photo enhancement
+function boxBlur(src, w, h, r) {
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h), n = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = 0;
+    for (let x = -r; x <= r; x++) sum += src[row + clamp(x, 0, w - 1)];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = sum / n;
+      sum += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let y = -r; y <= r; y++) sum += tmp[clamp(y, 0, h - 1) * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = sum / n;
+      sum += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+    }
+  }
+  return out;
+}
+
+// local histogram equalisation: brings out features in shadows and highlights
+function equalise(lum) {
+  const TX = 5, TY = 8, tw = AW / TX, th = AH / TY, maps = [];
+  for (let ty = 0; ty < TY; ty++) for (let tx = 0; tx < TX; tx++) {
+    const hist = new Float32Array(64);
+    for (let y = ty * th; y < (ty + 1) * th; y++) for (let x = tx * tw; x < (tx + 1) * tw; x++) hist[(lum[y * AW + x] * 63) | 0]++;
+    const limit = tw * th / 64 * 2.2;
+    let spill = 0;
+    for (let i = 0; i < 64; i++) if (hist[i] > limit) { spill += hist[i] - limit; hist[i] = limit; }
+    let sum = 0;
+    for (let i = 0; i < 64; i++) { sum += hist[i] + spill / 64; hist[i] = sum / (tw * th); }
+    maps.push(hist);
+  }
+  const out = new Float32Array(AW * AH);
+  for (let y = 0; y < AH; y++) {
+    const fy = clamp(y / th - 0.5, 0, TY - 1), y0 = fy | 0, y1 = Math.min(TY - 1, y0 + 1), ky = fy - y0;
+    for (let x = 0; x < AW; x++) {
+      const fx = clamp(x / tw - 0.5, 0, TX - 1), x0 = fx | 0, x1 = Math.min(TX - 1, x0 + 1), kx = fx - x0;
+      const b = (lum[y * AW + x] * 63) | 0;
+      out[y * AW + x] = (maps[y0 * TX + x0][b] * (1 - kx) + maps[y0 * TX + x1][b] * kx) * (1 - ky)
+        + (maps[y1 * TX + x0][b] * (1 - kx) + maps[y1 * TX + x1][b] * kx) * ky;
+    }
+  }
+  return out;
+}
+
+// plain backgrounds are found by growing inwards from the top and sides
+function findBackground(px) {
+  const bg = new Uint8Array(AW * AH), seen = new Uint8Array(AW * AH), queue = [], refs = [], seeds = [];
+  const dist = (i, r, g, b) => Math.hypot(px[i * 4] - r, px[i * 4 + 1] - g, px[i * 4 + 2] - b);
+  for (let x = 0; x < AW; x += 4) seeds.push(x);
+  for (let y = 0; y < AH * 0.6; y += 4) seeds.push(y * AW, y * AW + AW - 1);
+  for (const i of seeds) {
+    if (refs.length < 14 && !refs.some(c => dist(i, ...c) < 28)) refs.push([px[i * 4], px[i * 4 + 1], px[i * 4 + 2]]);
+    seen[i] = 1;
+    queue.push(i);
+  }
+  while (queue.length) {
+    const i = queue.pop(), x = i % AW, y = (i / AW) | 0;
+    bg[i] = 1;
+    for (const j of [x < AW - 1 ? i + 1 : -1, x > 0 ? i - 1 : -1, y < AH - 1 ? i + AW : -1, y > 0 ? i - AW : -1]) {
+      if (j < 0 || seen[j]) continue;
+      const jx = j % AW, jy = (j / AW) | 0;
+      if (((jx - AW / 2) / (AW * 0.24)) ** 2 + ((jy - AH * 0.43) / (AH * 0.16)) ** 2 < 1) continue;   // keep the face
+      seen[j] = 1;
+      if (dist(j, px[i * 4], px[i * 4 + 1], px[i * 4 + 2]) < 14 && refs.some(c => dist(j, ...c) < 46)) queue.push(j);
+    }
+  }
+  return bg;
+}
+
+const analysisCanvas = makeCanvas(AW, AH);
+const analysisCtx = analysisCanvas.getContext('2d', { willReadFrequently: true });
+
+// image -> { px, tone (enhanced light), soft (smoothed), detail, alpha (subject), canvas }
+function analyse(image, live = false) {
+  analysisCtx.imageSmoothingQuality = 'high';
+  analysisCtx.drawImage(image, 0, 0, AW, AH);
+  const px = analysisCtx.getImageData(0, 0, AW, AH).data;
+  const n = AW * AH, lum = new Float32Array(n);
+  for (let i = 0; i < n; i++) lum[i] = (0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]) / 255;
+
+  const back = live ? null : findBackground(px);
+  const sample = [];
+  for (let i = 0; i < n; i += 5) if (!back || !back[i]) sample.push(lum[i]);
+  sample.sort((a, b) => a - b);
+  const low = sample[(sample.length * 0.015) | 0] || 0;
+  const high = Math.max(low + 0.25, sample[(sample.length * 0.985) | 0] || 1);
+  for (let i = 0; i < n; i++) lum[i] = clamp((lum[i] - low) / (high - low));
+
+  const eq = equalise(lum), small = boxBlur(lum, AW, AH, 1), wide = boxBlur(lum, AW, AH, 10);
+  const tone = new Float32Array(n), edge = new Float32Array(n), alpha = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const mixed = lum[i] * 0.65 + eq[i] * 0.35;
+    tone[i] = clamp(mixed + (lum[i] - wide[i]) * 0.55 + (lum[i] - small[i]) * 1.3);   // sharpen
+    alpha[i] = back && back[i] ? 0 : 1;
+  }
+  for (let y = 1; y < AH - 1; y++) for (let x = 1; x < AW - 1; x++) {
+    const i = y * AW + x;
+    edge[i] = Math.hypot(tone[i + 1] - tone[i - 1], tone[i + AW] - tone[i - AW]);
+  }
+  return {
+    px, tone, edge, soft: boxBlur(tone, AW, AH, 2), detail: boxBlur(edge, AW, AH, 4),
+    alpha: boxBlur(alpha, AW, AH, 3), canvas: analysisCanvas,
+  };
+}
+
+function paintBackdrop(ctx, inner = '#190d1f', outer = '#050307') {
+  const g = ctx.createRadialGradient(W / 2, H * 0.44, 100, W / 2, H * 0.44, H * 0.62);
+  g.addColorStop(0, inner);
+  g.addColorStop(1, outer);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
