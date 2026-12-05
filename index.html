@@ -6,21 +6,36 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="author" content="Suhail Khan">
   <title>Bloom Face</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Space+Grotesk:wght@400;500;700&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <canvas id="stage" width="1440" height="2560" aria-label="Living portrait"></canvas>
+  <div class="aurora" aria-hidden="true"><b></b><b></b><b></b></div>
+  <div class="frame"><canvas id="stage" width="1440" height="2560" aria-label="Living portrait"></canvas></div>
 
-  <nav id="looks" aria-label="Looks"></nav>
-  <nav id="bar">
-    <button id="upload">Upload photo</button>
-    <button id="live">Live Mirror</button>
-    <button id="colour">Colour</button>
-    <button id="music">Add music</button>
-    <button id="replay">Replay</button>
-    <button id="record">Record</button>
-    <button id="save">Save image</button>
+  <nav id="looks" class="glass" aria-label="Looks"></nav>
+  <nav id="bar" class="glass" aria-label="Actions">
+    <button id="upload"><i>⬆</i><span>Photo / video</span></button>
+    <button id="live"><i>◉</i><span>Live Mirror</span></button>
+    <button id="colour"><i class="dot"></i><span id="colourName">Colour</span></button>
+    <button id="auto"><i>∞</i><span>Auto show</span></button>
+    <button id="music"><i>♫</i><span>Add music</span></button>
+    <button id="replay"><i>↻</i><span>Replay</span></button>
+    <button id="record" class="rec"><i>●</i><span id="recordText">Record</span></button>
+    <button id="save"><i>⤓</i><span>Save</span></button>
   </nav>
+
+  <section id="intro">
+    <p class="eyebrow">Your face, as living art</p>
+    <h1><span>BLOOM</span><span>FACE</span></h1>
+    <p class="sub">Lilies · ASCII · Vinyl · Thread · Stardust · Neon · Chrome</p>
+    <div class="actions">
+      <button id="introUpload" class="primary">Upload photo or video</button>
+      <button id="introCamera">Open camera</button>
+      <button id="introDemo">Try the demo</button>
+    </div>
+    <p class="fine">Everything runs in your browser. Your face is never uploaded.</p>
+  </section>
 
   <div id="crop" hidden>
     <p>Drag to move. Keep your face inside the oval.</p>
@@ -28,14 +43,16 @@
     <input id="zoom" type="range" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
     <div>
       <button id="cancel">Cancel</button>
-      <button id="go" class="primary">Bloom it</button>
+      <button id="go" class="primary">Bring it to life</button>
     </div>
   </div>
 
-  <input id="file" type="file" accept="image/*" hidden>
+  <input id="file" type="file" accept="image/*,video/*" hidden>
   <input id="song" type="file" accept="audio/*" hidden>
   <script src="core.js"></script>
   <script src="looks.js"></script>
+  <script src="ascii.js"></script>
+  <script src="fx.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

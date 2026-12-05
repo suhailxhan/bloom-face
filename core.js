@@ -121,19 +121,20 @@ const analysisCanvas = makeCanvas(AW, AH);
 const analysisCtx = analysisCanvas.getContext('2d', { willReadFrequently: true });
 
 // image -> { px, tone (enhanced light), soft (smoothed), detail, alpha (subject), canvas }
-function analyse(image, live = false) {
+// ref: reuse the light levels and background of a first frame, so video frames do not flicker
+function analyse(image, live = false, ref = null) {
   analysisCtx.imageSmoothingQuality = 'high';
   analysisCtx.drawImage(image, 0, 0, AW, AH);
   const px = analysisCtx.getImageData(0, 0, AW, AH).data;
   const n = AW * AH, lum = new Float32Array(n);
   for (let i = 0; i < n; i++) lum[i] = (0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]) / 255;
 
-  const back = live ? null : findBackground(px);
+  const back = live || ref ? null : findBackground(px);
   const sample = [];
   for (let i = 0; i < n; i += 5) if (!back || !back[i]) sample.push(lum[i]);
   sample.sort((a, b) => a - b);
-  const low = sample[(sample.length * 0.015) | 0] || 0;
-  const high = Math.max(low + 0.25, sample[(sample.length * 0.985) | 0] || 1);
+  const low = ref ? ref.low : sample[(sample.length * 0.015) | 0] || 0;
+  const high = ref ? ref.high : Math.max(low + 0.25, sample[(sample.length * 0.985) | 0] || 1);
   for (let i = 0; i < n; i++) lum[i] = clamp((lum[i] - low) / (high - low));
 
   const eq = equalise(lum), small = boxBlur(lum, AW, AH, 1), wide = boxBlur(lum, AW, AH, 10);
@@ -149,7 +150,7 @@ function analyse(image, live = false) {
   }
   return {
     px, tone, edge, soft: boxBlur(tone, AW, AH, 2), detail: boxBlur(edge, AW, AH, 4),
-    alpha: boxBlur(alpha, AW, AH, 3), canvas: analysisCanvas,
+    alpha: ref ? ref.alpha : boxBlur(alpha, AW, AH, 3), low, high,
   };
 }
 

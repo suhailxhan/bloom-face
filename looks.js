@@ -485,7 +485,7 @@ const Thread = {
       this.lines.push(current);
       this.stroke(g, current, 0.22, 'source-over');
     }
-    ctx.globalAlpha = 0.3 * clamp(this.count / 5000);
+    ctx.globalAlpha = this.live ? 0.62 : 0.3 * clamp(this.count / 5000);
     ctx.drawImage(this.ghost, 0, 0, W, H);
     ctx.globalAlpha = 1;
     ctx.drawImage(this.layer, 0, 0);

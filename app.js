@@ -5,11 +5,13 @@
 const HANDS_LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const HANDS_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
-const stage = $('stage'), ctx = stage.getContext('2d');
+const stage = $('stage'), scene = makeCanvas(W, H), ctx = scene.getContext('2d');
 const pointer = { x: -999, y: -999, active: false };
 let source = demoPortrait(), analysis = analyse(source);
 let look = 0, ready = new Set(), bornAt = 0, now = 0;
 let camera = null;                               // Live Mirror state
+let clip = null;                                 // uploaded video: analysed frames, looped
+let autoShow = 0;                                // time of the next automatic look change
 
 // ---------------------------------------------------------------- demo portrait (drawn, not a real person)
 function demoPortrait() {
@@ -61,23 +63,28 @@ function demoPortrait() {
 }
 
 // ---------------------------------------------------------------- looks and colours
+// Looks that must be laid out evenly when the picture moves
+const movingLayout = l => !!camera || (!!clip && (l === Stardust || l === Thread));
+
 function show(index, restart = true) {
-  look = (index + LOOKS.length) % LOOKS.length;
+  const next = (index + LOOKS.length) % LOOKS.length;
+  if (next !== look && ready.size) FX.shatter(scene, now);
+  look = next;
   const l = LOOKS[look];
-  if (!ready.has(l)) { l.layout(analysis, !!camera); ready.add(l); }
-  else if (camera) l.update(analysis);
+  if (!ready.has(l)) { l.layout(analysis, movingLayout(l)); ready.add(l); }
+  else if (camera || clip) l.update(analysis);
   if (restart) replay();
   document.querySelectorAll('#looks button').forEach((b, i) => b.classList.toggle('on', i === look));
 }
 
 function replay() {
   LOOKS[look].replay();
-  bornAt = camera ? now - 3 : now;               // the camera view appears faster
+  bornAt = camera || clip ? now - 3 : now;        // moving pictures appear faster
 }
 
 function nextPalette() {
   paletteIndex = (paletteIndex + 1) % PALETTES.length;
-  $('colour').textContent = 'Colour: ' + PALETTES[paletteIndex].name;
+  $('colourName').textContent = PALETTES[paletteIndex].name;
   if (ready.has(LOOKS[look])) {
     LOOKS[look].update(analysis);
     if (LOOKS[look] === Thread) replay();
@@ -86,16 +93,36 @@ function nextPalette() {
 }
 
 function useImage(image) {
+  clip = null;
   source = image;
   analysis = analyse(source);
+  FX.setDepth(analysis);
   ready = new Set();
   show(look);
+}
+
+function useClip(frames, fps) {
+  clip = { frames, fps, index: 0, start: now };
+  analysis = frames[0];
+  FX.setDepth(analysis);
+  ready = new Set();
+  show(look);
+}
+
+function clipStep() {
+  const index = Math.floor((now - clip.start) * clip.fps) % clip.frames.length;
+  if (index === clip.index || index < 0) return;
+  clip.index = index;
+  analysis = clip.frames[index];
+  if (ready.has(LOOKS[look])) LOOKS[look].update(analysis);
 }
 
 function frame(time) {
   const dt = Math.min(0.05, Math.max(0, time / 1000 - now));
   now = time / 1000;
   if (camera) cameraStep();
+  else if (clip) clipStep();
+  if (autoShow && now > autoShow) { show(look + 1); autoShow = now + 6; }
   if (Vinyl.analyser) { Vinyl.analyser.getByteFrequencyData(Vinyl.data); Vinyl.spectrum = Vinyl.audio.paused ? null : Vinyl.data; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
@@ -105,6 +132,7 @@ function frame(time) {
     ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 4;
     ctx.beginPath(); ctx.arc(pointer.x, pointer.y, camera.pinching ? 18 : 34, 0, TAU); ctx.stroke();
   }
+  FX.render(scene, now, dt, pointer);
   requestAnimationFrame(frame);
 }
 
@@ -128,13 +156,16 @@ stage.addEventListener('pointercancel', () => { pointer.active = false; });
 const cropBox = $('crop'), cropView = $('cropView'), cg = cropView.getContext('2d');
 let photo = null, view = { zoom: 1, x: 0, y: 0 }, drag = null;
 
-function placePhoto(g, w, h) {
-  const k = Math.max(w / photo.width, h / photo.height) * view.zoom;
-  const dw = photo.width * k, dh = photo.height * k;
+const sizeOf = m => m.videoWidth ? [m.videoWidth, m.videoHeight] : [m.width, m.height];
+
+function placePhoto(g, w, h, media = photo) {
+  const [mw, mh] = sizeOf(media);
+  const k = Math.max(w / mw, h / mh) * view.zoom;
+  const dw = mw * k, dh = mh * k;
   view.x = clamp(view.x, -(dw - w) / 2 / w, (dw - w) / 2 / w);
   view.y = clamp(view.y, -(dh - h) / 2 / h, (dh - h) / 2 / h);
   g.imageSmoothingQuality = 'high';
-  g.drawImage(photo, (w - dw) / 2 + view.x * w, (h - dh) / 2 + view.y * h, dw, dh);
+  g.drawImage(media, (w - dw) / 2 + view.x * w, (h - dh) / 2 + view.y * h, dw, dh);
 }
 
 function drawCrop() {
@@ -146,23 +177,70 @@ function drawCrop() {
   cg.beginPath(); cg.ellipse(180, 640 * 0.43, 360 * 0.30, 640 * 0.21, 0, 0, TAU); cg.stroke();
 }
 
-function loadFile(file) {
-  if (!file || !file.type.startsWith('image/')) return;
-  const url = URL.createObjectURL(file), img = new Image();
-  img.onload = () => {
-    URL.revokeObjectURL(url);
-    stopCamera();
-    photo = img;
-    view = { zoom: 1, x: 0, y: 0 };
-    $('zoom').value = 1;
-    cropBox.hidden = false;
-    drawCrop();
-  };
-  img.onerror = () => { URL.revokeObjectURL(url); alert('This image format could not be opened. Try a JPG or PNG.'); };
-  img.src = url;
+function openCrop(media) {
+  stopCamera();
+  $('intro').hidden = true;
+  photo = media;
+  view = { zoom: 1, x: 0, y: 0 };
+  $('zoom').value = 1;
+  cropBox.hidden = false;
+  drawCrop();
 }
 
-$('upload').onclick = () => $('file').click();
+const once = (el, event) => new Promise((resolve, reject) => {
+  const done = e => { el.removeEventListener(event, done); el.removeEventListener('error', done); e.type === 'error' ? reject(e) : resolve(); };
+  el.addEventListener(event, done);
+  el.addEventListener('error', done);
+});
+
+async function loadFile(file) {
+  if (!file) return;
+  const video = file.type.startsWith('video/');
+  if (!video && !file.type.startsWith('image/')) return;
+  const url = URL.createObjectURL(file);
+  try {
+    if (video) {
+      const v = document.createElement('video');
+      v.muted = true; v.playsInline = true; v.preload = 'auto';
+      const loaded = once(v, 'loadeddata');
+      v.src = url;
+      await loaded;
+      openCrop(v);
+    } else {
+      const img = new Image();
+      const loaded = once(img, 'load');
+      img.src = url;
+      await loaded;
+      openCrop(img);
+    }
+  } catch (e) {
+    alert('This file could not be opened. Try a JPG or PNG photo, or an MP4 or WebM video.');
+  }
+}
+
+// up to 4 seconds of video, 12 frames a second
+async function readClip(v) {
+  const FPS = 12;
+  let length = v.duration;
+  if (!isFinite(length)) {                       // some recordings do not report a length
+    v.currentTime = 1e6; await once(v, 'seeked');
+    length = v.currentTime;
+  }
+  const count = Math.max(2, Math.floor(Math.min(length, 4) * FPS));
+  const c = makeCanvas(AW, AH), g = c.getContext('2d'), frames = [];
+  for (let i = 0; i < count; i++) {
+    const seeked = once(v, 'seeked');
+    v.currentTime = Math.min(i / FPS + 0.001, Math.max(0, length - 0.01));
+    await seeked;
+    g.fillStyle = '#000'; g.fillRect(0, 0, AW, AH);
+    placePhoto(g, AW, AH, v);
+    frames.push(analyse(c, false, frames[0] || null));
+    $('go').textContent = `Reading ${Math.round((i + 1) / count * 100)}%`;
+  }
+  return [frames, FPS];
+}
+
+$('upload').onclick = $('introUpload').onclick = () => $('file').click();
 $('file').onchange = e => { loadFile(e.target.files[0]); e.target.value = ''; };
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
@@ -177,7 +255,21 @@ cropView.onpointermove = e => {
 };
 cropView.onpointerup = cropView.onpointercancel = () => { drag = null; };
 $('cancel').onclick = () => { cropBox.hidden = true; };
-$('go').onclick = () => {
+$('go').onclick = async () => {
+  if ($('go').disabled) return;
+  if (photo.videoWidth) {
+    $('go').disabled = true;
+    try {
+      const [frames, fps] = await readClip(photo);
+      cropBox.hidden = true;
+      useClip(frames, fps);
+    } catch (e) {
+      alert('The video could not be read. Try a short MP4 or WebM.');
+    }
+    $('go').disabled = false;
+    $('go').textContent = 'Bring it to life';
+    return;
+  }
   const c = makeCanvas(W, H), g = c.getContext('2d');
   g.fillStyle = '#000';
   g.fillRect(0, 0, W, H);
@@ -198,9 +290,11 @@ async function startCamera() {
   const video = document.createElement('video');
   video.muted = true; video.playsInline = true; video.srcObject = stream;
   await video.play();
+  clip = null;
   camera = { video, stream, canvas: makeCanvas(AW, AH), last: 0, detector: null, hand: false, pinching: false,
     trail: [], vSince: 0, cooldown: 0 };
   cameraStep(true);
+  FX.setDepth(analysis);
   ready = new Set();
   show(look);
   $('live').classList.add('live');
@@ -322,25 +416,29 @@ function toggleRecord() {
     timers.forEach(clearTimeout);
     download(new Blob(chunks, { type }), 'bloom-face.' + (type.includes('mp4') ? 'mp4' : 'webm'));
     recorder = null;
-    $('record').textContent = 'Record';
+    $('recordText').textContent = 'Record';
     $('record').classList.remove('live');
   };
   if (!camera) replay();
   recorder.start();
-  $('record').textContent = 'Stop';
+  $('recordText').textContent = 'Stop';
   $('record').classList.add('live');
   // photo mode runs itself: full reveal, then a burst. The camera records until you press Stop.
   if (!camera) timers = [setTimeout(() => LOOKS[look].burst(0, H * 0.35), 11000), setTimeout(() => recorder && recorder.stop(), 15000)];
 }
 
 $('colour').onclick = nextPalette;
+$('auto').onclick = () => { autoShow = autoShow ? 0 : now + 4; $('auto').classList.toggle('live', !!autoShow); };
+$('introDemo').onclick = () => { $('intro').hidden = true; replay(); };
+$('introCamera').onclick = () => { $('intro').hidden = true; startCamera(); };
 $('replay').onclick = replay;
 $('record').onclick = toggleRecord;
 $('save').onclick = () => stage.toBlob(b => download(b, 'bloom-face.png'));
 
+const ICONS = { 'Lily Bloom': '🌸', 'Living ASCII': '⌨', 'Vinyl Soul': '💿', 'Thread Portrait': '🧵', 'Stardust': '✨', 'Neon Sign': '⚡', 'Liquid Chrome': '💧' };
 LOOKS.forEach((l, i) => {
   const b = document.createElement('button');
-  b.textContent = l.name;
+  b.innerHTML = `<i>${ICONS[l.name]}</i><span>${l.name}</span><kbd>${i + 1}</kbd>`;
   b.onclick = () => show(i);
   $('looks').appendChild(b);
 });
@@ -357,8 +455,10 @@ addEventListener('pointerdown', showBars);
 addEventListener('keydown', e => {
   const key = e.key.toLowerCase();
   if (!cropBox.hidden || e.ctrlKey || e.metaKey) return;
-  if (key >= '1' && key <= '6') show(+key - 1);
-  if (key === '7' || key === 'l') $('live').click();
+  if (!$('intro').hidden) { if (key === 'enter' || key === ' ') $('introDemo').click(); return; }
+  if (key >= '1' && key <= '7') show(+key - 1);
+  if (key === 'l') $('live').click();
+  if (key === 'a') $('auto').click();
   if (key === 'arrowright') show(look + 1);
   if (key === 'arrowleft') show(look - 1);
   if (key === 'u') $('file').click();
@@ -369,5 +469,5 @@ addEventListener('keydown', e => {
   if (key === 'h') { pinnedHidden = !pinnedHidden; document.body.classList.toggle('quiet', pinnedHidden); }
 });
 
-$('colour').textContent = 'Colour: ' + PALETTES[paletteIndex].name;
-requestAnimationFrame(t => { now = t / 1000; show(0); showBars(); requestAnimationFrame(frame); });
+$('colourName').textContent = PALETTES[paletteIndex].name;
+requestAnimationFrame(t => { now = t / 1000; FX.setDepth(analysis); show(0); showBars(); requestAnimationFrame(frame); });
