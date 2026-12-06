@@ -4,22 +4,29 @@
 
 const Ascii = {
   name: 'Living ASCII',
-  CW: 14, CH: 22,
+  CW: 16, CH: 24,
+  aw: 8, ah: 12, atlasQ: 0, a: null, cache: layer(), stale: true, cachedAt: 0,
   glyphs: " .`',:;~-_+=ilI!<>ijtfrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
   atlases: new Map(), cells: [], waves: [], now: 0,
 
-  // one row of glyphs per colour, drawn once
+  // one row of glyphs per colour, drawn once at the exact screen size so the text stays crisp
   atlas(colour) {
-    const q = colour.map(v => Math.min(255, Math.round(v / 28) * 28)), key = q.join(',');
+    if (this.atlasQ !== Q) {
+      this.atlasQ = Q;
+      this.atlases.clear();
+      this.aw = Math.max(6, Math.round(this.CW * Q));
+      this.ah = Math.max(10, Math.round(this.CH * Q));
+    }
+    const q = colour.map(v => Math.min(255, Math.round(v / 24) * 24)), key = q.join(',');
     let s = this.atlases.get(key);
     if (!s) {
-      s = makeCanvas(this.CW * this.glyphs.length, this.CH);
+      s = makeCanvas(this.aw * this.glyphs.length, this.ah);
       const g = s.getContext('2d');
-      g.font = `bold ${this.CH - 1}px Consolas, "DejaVu Sans Mono", monospace`;
+      g.font = `bold ${this.ah}px "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillStyle = `rgb(${key})`;
-      for (let i = 0; i < this.glyphs.length; i++) g.fillText(this.glyphs[i], i * this.CW + this.CW / 2, this.CH / 2 + 1);
+      for (let i = 0; i < this.glyphs.length; i++) g.fillText(this.glyphs[i], i * this.aw + this.aw / 2, this.ah / 2 + 1);
       this.atlases.set(key, s);
     }
     return s;
@@ -40,30 +47,35 @@ const Ascii = {
   },
 
   update(a) {
+    this.a = a;
+    this.stale = true;
     const last = this.glyphs.length - 1;
+    this.atlas([255, 255, 255]);                                 // make sure the atlas matches the screen
+    this.builtQ = Q;
     for (const c of this.cells) {
-      const tone = a.tone[c.i] * (0.18 + 0.82 * a.alpha[c.i]) * c.fade;
-      c.glyph = Math.round(Math.pow(tone, 0.85) * last);
-      const colour = shade(a, c.i, clamp(0.18 + tone * 0.9));
-      c.img = this.atlas(colour.map(v => v * (0.35 + 0.65 * clamp(tone * 2.2))));
+      const tone = a.tone[c.i] * (0.12 + 0.88 * a.alpha[c.i]) * c.fade;
+      const crisp = clamp((tone - 0.5) * 1.25 + 0.5);            // more contrast, so eyes and mouth read
+      c.glyph = Math.round(Math.pow(crisp, 0.85) * last);
+      const colour = shade(a, c.i, clamp(0.2 + crisp * 0.9));
+      c.img = this.atlas(colour.map(v => v * (0.45 + 0.8 * clamp(crisp * 1.7))));
     }
   },
 
   replay() { this.waves = []; },
   burst(x, y) { this.waves = [...this.waves.slice(-3), { x, y, at: this.now }]; },
 
-  draw(ctx, now, age, dt, pointer) {
-    this.now = now;
+  scene(ctx, now, age, pointer) {
     paintBackdrop(ctx, '#0d0a14', '#020204');
+    ghost(ctx, this.a, 0.46 * clamp((age - 0.8) / 1.6));
     const tick = now * 14 | 0, len = this.glyphs.length, white = this.atlas([255, 255, 255]);
-    this.waves = this.waves.filter(w => now - w.at < 2);
+    const aw = this.aw, ah = this.ah;
     for (const c of this.cells) {
       const since = age - c.at;
       if (since < -0.35) continue;
       let glyph = c.glyph, img = c.img, dx = 0, dy = 0;
       if (since < 0) { glyph = (c.n + tick * 7) % len; img = white; }              // falling head
       else if (since < 0.45) glyph = (c.n + tick * 3) % len;                       // still settling
-      else if ((c.n + tick) % 211 === 0) glyph = (glyph + 5) % len;                // alive: random flickers
+      else if ((c.n + tick) % 173 === 0) glyph = (glyph + 5) % len;                // alive: random flickers
       for (const w of this.waves) {
         const ex = c.x - w.x, ey = c.y - w.y, d = Math.hypot(ex, ey), edge = d - (now - w.at) * 1500;
         if (Math.abs(edge) < 110) {
@@ -80,7 +92,30 @@ const Ascii = {
           if (k > 0.45) glyph = (c.n + tick) % len;
         }
       }
-      if (glyph) ctx.drawImage(img, glyph * this.CW, 0, this.CW, this.CH, c.x + dx, c.y + dy, this.CW, this.CH);
+      if (glyph) ctx.drawImage(img, glyph * aw, 0, aw, ah, c.x + dx, c.y + dy, this.CW, this.CH);
+    }
+  },
+
+  draw(ctx, now, age, dt, pointer) {
+    this.now = now;
+    if (this.builtQ !== Q) this.update(this.a);
+    this.waves = this.waves.filter(w => now - w.at < 2);
+    const calm = age > 4 && !this.waves.length && !pointer.active;
+    if (!calm) this.scene(ctx, now, age, pointer);
+    else {
+      // at rest the screen only needs redrawing a few times a second
+      if (this.cache.fit() || this.stale || now - this.cachedAt > 0.14) {
+        this.scene(this.cache.g, now, age, pointer);
+        this.cachedAt = now;
+        this.stale = false;
+      }
+      ctx.drawImage(this.cache, 0, 0, W, H);
+    }
+    if (PALETTES[paletteIndex].dark) {                            // terminal screen: scan lines and a rolling band
+      ctx.fillStyle = 'rgba(0,0,0,.2)';
+      for (let y = 0; y < H; y += 8) ctx.fillRect(0, y, W, 3);
+      ctx.fillStyle = PALETTES[paletteIndex].name === 'Terminal' ? 'rgba(60,255,120,.05)' : 'rgba(255,255,255,.04)';
+      ctx.fillRect(0, (now * 340) % (H + 300) - 300, W, 240);
     }
   },
 };

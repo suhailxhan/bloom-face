@@ -13,6 +13,29 @@ let camera = null;                               // Live Mirror state
 let clip = null;                                 // uploaded video: analysed frames, looped
 let autoShow = 0;                                // time of the next automatic look change
 
+// looks draw in 1440 x 2560 units; scale every absolute transform to the real pixel size
+function scaled(context) {
+  context.rawTransform = context.setTransform;
+  context.setTransform = (a, b, c, d, e, f) => context.rawTransform(a * Q, b * Q, c * Q, d * Q, e * Q, f * Q);
+}
+scaled(ctx);
+
+function setResolution(q) {
+  Q = q;
+  const w = Math.round(W * Q), h = Math.round(H * Q);
+  if (scene.width === w) return;
+  scene.width = stage.width = w;
+  scene.height = stage.height = h;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+// just enough pixels for the screen, never more than 1080 x 1920
+function screenResolution() {
+  const shown = stage.getBoundingClientRect().height * Math.min(devicePixelRatio || 1, 2);
+  return Math.round(clamp(shown / H * 1.2, 0.5, 0.75) * 16) / 16;
+}
+addEventListener('resize', () => { if (!recorder) setResolution(screenResolution()); });
+
 // ---------------------------------------------------------------- demo portrait (drawn, not a real person)
 function demoPortrait() {
   const c = makeCanvas(W, H), g = c.getContext('2d');
@@ -117,13 +140,16 @@ function clipStep() {
   if (ready.has(LOOKS[look])) LOOKS[look].update(analysis);
 }
 
+let lastDraw = 0;
 function frame(time) {
+  if (time - lastDraw < 22 && time > lastDraw) { requestAnimationFrame(frame); return; }   // about 40 frames a second is plenty
+  lastDraw = time;
   const dt = Math.min(0.05, Math.max(0, time / 1000 - now));
   now = time / 1000;
   if (camera) cameraStep();
   else if (clip) clipStep();
   if (autoShow && now > autoShow) { show(look + 1); autoShow = now + 6; }
-  if (Vinyl.analyser) { Vinyl.analyser.getByteFrequencyData(Vinyl.data); Vinyl.spectrum = Vinyl.audio.paused ? null : Vinyl.data; }
+  Vinyl.spectrum = Music.spectrum();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
@@ -174,7 +200,12 @@ function drawCrop() {
   placePhoto(cg, 360, 640);
   cg.strokeStyle = 'rgba(255,255,255,.85)';
   cg.setLineDash([8, 7]); cg.lineWidth = 2;
-  cg.beginPath(); cg.ellipse(180, 640 * 0.43, 360 * 0.30, 640 * 0.21, 0, 0, TAU); cg.stroke();
+  const side = 270, x = 180 - side / 2, y = 640 * 0.43 - side / 2;
+  cg.strokeRect(x, y, side, side);
+  cg.setLineDash([]); cg.lineWidth = 6; cg.strokeStyle = '#ff3d8b';
+  for (const [cx, cy, dx, dy] of [[x, y, 1, 1], [x + side, y, -1, 1], [x, y + side, 1, -1], [x + side, y + side, -1, -1]]) {
+    cg.beginPath(); cg.moveTo(cx + dx * 34, cy); cg.lineTo(cx, cy); cg.lineTo(cx, cy + dy * 34); cg.stroke();
+  }
 }
 
 function openCrop(media) {
@@ -368,30 +399,22 @@ function readHand(c, v, k, dw, dh) {
 
 $('live').onclick = () => camera ? stopCamera() : startCamera();
 
-// ---------------------------------------------------------------- music (drives Vinyl Soul)
+// ---------------------------------------------------------------- music
 $('music').onclick = () => $('song').click();
 $('song').onchange = e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  if (!Vinyl.audio) {
-    const audio = new Audio(), ac = new AudioContext(), node = ac.createMediaElementSource(audio);
-    Vinyl.audio = audio; Vinyl.ac = ac;
-    Vinyl.analyser = ac.createAnalyser();
-    Vinyl.analyser.fftSize = 256;
-    Vinyl.analyser.smoothingTimeConstant = 0.75;
-    Vinyl.data = new Uint8Array(Vinyl.analyser.frequencyBinCount);
-    Vinyl.out = ac.createMediaStreamDestination();
-    node.connect(Vinyl.analyser);
-    Vinyl.analyser.connect(ac.destination);
-    Vinyl.analyser.connect(Vinyl.out);
-  }
-  Vinyl.audio.src = URL.createObjectURL(file);
-  Vinyl.audio.loop = true;
-  Vinyl.ac.resume();
-  Vinyl.audio.play();
-  show(LOOKS.indexOf(Vinyl));
+  if (e.target.files[0]) Music.play(e.target.files[0]);
   e.target.value = '';
 };
+$('mute').onclick = () => {
+  Music.start();
+  const muted = Music.toggle();
+  $('muteIcon').textContent = muted ? '🔇' : '🔊';
+  $('muteText').textContent = muted ? 'Unmute' : 'Mute';
+};
+// the soundtrack starts with the first click or key press
+const wake = () => Music.start();
+addEventListener('pointerdown', wake, true);
+addEventListener('keydown', wake, true);
 
 // ---------------------------------------------------------------- recording and saving
 function download(blob, name) {
@@ -408,14 +431,16 @@ function toggleRecord() {
   if (!window.MediaRecorder || !stage.captureStream) { alert('Recording is not supported in this browser. Try Chrome or Edge.'); return; }
   const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']
     .find(t => MediaRecorder.isTypeSupported(t));
+  setResolution(0.75);                           // record at 1080 x 1920
   const stream = stage.captureStream(30), chunks = [];
-  if (Vinyl.audio && !Vinyl.audio.paused) Vinyl.out.stream.getAudioTracks().forEach(t => stream.addTrack(t.clone()));
-  recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 24e6 });
+  if (Music.out && !Music.muted) Music.out.stream.getAudioTracks().forEach(t => stream.addTrack(t.clone()));
+  recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 16e6 });
   recorder.ondataavailable = e => chunks.push(e.data);
   recorder.onstop = () => {
     timers.forEach(clearTimeout);
     download(new Blob(chunks, { type }), 'bloom-face.' + (type.includes('mp4') ? 'mp4' : 'webm'));
     recorder = null;
+    setResolution(screenResolution());
     $('recordText').textContent = 'Record';
     $('record').classList.remove('live');
   };
@@ -433,9 +458,18 @@ $('introDemo').onclick = () => { $('intro').hidden = true; replay(); };
 $('introCamera').onclick = () => { $('intro').hidden = true; startCamera(); };
 $('replay').onclick = replay;
 $('record').onclick = toggleRecord;
-$('save').onclick = () => stage.toBlob(b => download(b, 'bloom-face.png'));
+// stills are saved at full QHD
+$('save').onclick = () => {
+  const back = Q;
+  if (!recorder) setResolution(1);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  LOOKS[look].draw(ctx, now, now - bornAt, 0, pointer);
+  FX.render(scene, now, 0, pointer);
+  stage.toBlob(b => download(b, 'bloom-face.png'));
+  if (!recorder) setResolution(back);
+};
 
-const ICONS = { 'Lily Bloom': '🌸', 'Living ASCII': '⌨', 'Vinyl Soul': '💿', 'Thread Portrait': '🧵', 'Stardust': '✨', 'Neon Sign': '⚡', 'Liquid Chrome': '💧' };
+const ICONS = { 'Lily Bloom': '🌸', 'Living ASCII': '⌨', 'Fireworks': '🎆', 'Vinyl Soul': '💿', 'Thread Portrait': '🧵', 'Stardust': '✨', 'Neon Sign': '⚡', 'Liquid Chrome': '💧' };
 LOOKS.forEach((l, i) => {
   const b = document.createElement('button');
   b.innerHTML = `<i>${ICONS[l.name]}</i><span>${l.name}</span><kbd>${i + 1}</kbd>`;
@@ -456,7 +490,8 @@ addEventListener('keydown', e => {
   const key = e.key.toLowerCase();
   if (!cropBox.hidden || e.ctrlKey || e.metaKey) return;
   if (!$('intro').hidden) { if (key === 'enter' || key === ' ') $('introDemo').click(); return; }
-  if (key >= '1' && key <= '7') show(+key - 1);
+  if (key >= '1' && key <= '8') show(+key - 1);
+  if (key === 'm') $('mute').click();
   if (key === 'l') $('live').click();
   if (key === 'a') $('auto').click();
   if (key === 'arrowright') show(look + 1);
@@ -470,4 +505,4 @@ addEventListener('keydown', e => {
 });
 
 $('colourName').textContent = PALETTES[paletteIndex].name;
-requestAnimationFrame(t => { now = t / 1000; FX.setDepth(analysis); show(0); showBars(); requestAnimationFrame(frame); });
+requestAnimationFrame(t => { now = t / 1000; setResolution(screenResolution()); FX.setDepth(analysis); show(0); showBars(); requestAnimationFrame(frame); });

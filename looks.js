@@ -157,7 +157,7 @@ function petalSprite(colour) {
 
 const Lily = {
   name: 'Lily Bloom',
-  flowers: [], heroes: [], petals: [], gust: null, now: 0, under: makeCanvas(AW, AH),
+  flowers: [], heroes: [], petals: [], gust: null, now: 0, a: null, cache: layer(), stale: true,
 
   layout(a, live) {
     seed = 7;
@@ -193,6 +193,8 @@ const Lily = {
       if (size(x, y) < 14) add(x, y, 7.5, 0.62);
     }
     this.flowers.sort((p, q) => q.r - p.r);
+    this.flowers.forEach((f, k) => { f.sway = k % 38 === 0; });
+    this.settleAt = this.flowers.reduce((m, f) => Math.max(m, f.delay), 0) + 1;
     // a few large Stargazer lilies frame the portrait
     this.heroes = [[90, 2330, 215], [390, 2455, 165], [1340, 2290, 230], [1040, 2450, 170], [720, 2520, 130],
       [60, 2040, 120], [1395, 1985, 125], [1335, 175, 135], [105, 235, 105]]
@@ -209,90 +211,87 @@ const Lily = {
     const stops = PALETTES[paletteIndex].stops || PALETTES[1].stops;
     if (this.heroPalette !== paletteIndex) { this.heroArt = [0, 1, 2, 3].map(v => heroSprite(stops, v)); this.heroPalette = paletteIndex; }
     for (const h of this.heroes) h.img = this.heroArt[h.variant];
-    // faint picture underneath keeps the likeness sharp between the flowers
-    const g = this.under.getContext('2d'), img = g.createImageData(AW, AH);
-    const natural = !PALETTES[paletteIndex].stops;
-    const table = natural ? null : Array.from({ length: 256 }, (_, v) => gradient(v / 255, PALETTES[paletteIndex].stops));
-    if (this.mask === undefined) this.mask = Float32Array.from({ length: AW * AH }, (_, i) => frameFade((i % AW) * W / AW, ((i / AW) | 0) * H / AH));
-    for (let i = 0; i < AW * AH; i++) {
-      const c = natural ? shade(a, i) : table[(a.tone[i] * 255) | 0];
-      img.data[i * 4] = c[0]; img.data[i * 4 + 1] = c[1]; img.data[i * 4 + 2] = c[2];
-      img.data[i * 4 + 3] = 255 * a.alpha[i] * this.mask[i];
-    }
-    g.putImageData(img, 0, 0);
+    this.a = a;
+    this.stale = true;
   },
 
   replay() { this.petals = []; this.gust = null; for (const f of this.flowers) f.shedAt = -99; },
 
-  shed(f, vx, vy, count) {
-    f.shedAt = this.now;
-    for (let i = 0; i < count && this.petals.length < 1500; i++) this.petals.push({
+  petalsFrom(f, vx, vy, count) {
+    for (let i = 0; i < count && this.petals.length < 450; i++) this.petals.push({
       x: f.x, y: f.y, vx: vx + (Math.random() - 0.5) * 160, vy: vy + (Math.random() - 0.5) * 160,
       a: Math.random() * TAU, spin: (Math.random() - 0.5) * 7, phase: Math.random() * TAU,
-      size: f.r * (1.5 + Math.random()), life: 0, max: 2 + Math.random() * 1.8, img: petalSprite(f.colour),
+      size: f.r * (1.5 + Math.random()), life: 0, max: 1.6 + Math.random() * 1.4, img: petalSprite(f.colour),
     });
   },
 
   burst(x, y) { this.gust = { x, y, at: this.now, last: 0 }; },
 
+  put(g, f, scale, spin) {
+    const k = f.r * 2.7 * scale / LS, a = f.angle + spin;
+    const cos = Math.cos(a) * k * Q, sin = Math.sin(a) * k * Q;
+    (g.rawTransform || g.setTransform).call(g, cos, sin, -sin, cos, f.x * Q, f.y * Q);
+    g.drawImage(f.img, -LH, -LH);
+  },
+
   draw(ctx, now, age, dt, pointer) {
     this.now = now;
-    paintBackdrop(ctx);
-    const radius = this.gust ? (now - this.gust.at) * 2000 : 0;
-    const bare = this.gust ? clamp(1 - radius / 1500) : 1;
-    ctx.globalAlpha = 0.68 * clamp((age - 2) / 2.5) * bare;
-    ctx.drawImage(this.under, 0, 0, W, H);
-
-    for (const f of this.flowers) {
-      if (this.gust && !f.back) {
-        const d = Math.hypot(f.x - this.gust.x, f.y - this.gust.y);
-        if (d <= radius && d > this.gust.last)
-          this.shed(f, (f.x - this.gust.x) / (d || 1) * 340 + 190, (f.y - this.gust.y) / (d || 1) * 340 - 100, Math.random() < 0.16 ? 1 : 0);
+    const settled = age > this.settleAt && !this.gust;
+    if (settled) {
+      if (this.cache.fit() || (this.stale && !(now - this.builtAt < 0.17))) {   // draw every flower once; at most 6 times a second for video
+        this.builtAt = now;
+        const g = this.cache.g;
+        paintBackdrop(g);
+        ghost(g, this.a, 0.72);
+        for (const f of this.flowers) this.put(g, f, 1, 0);
+        this.stale = false;
       }
-      if (pointer.active && now - f.shedAt > 1.5) {
-        const dx = f.x - pointer.x, dy = f.y - pointer.y;
-        if (dx * dx + dy * dy < 10000) this.shed(f, dx * 2.5, dy * 2.5 - 50, Math.random() < 0.45 ? 1 : 0);
+      ctx.drawImage(this.cache, 0, 0, W, H);
+      for (const f of this.flowers) if (f.sway && !f.back) this.put(ctx, f, 1.12 + 0.12 * Math.sin(now * 2 + f.phase), Math.sin(now * 0.9 + f.phase) * 0.35);
+    } else {
+      paintBackdrop(ctx);
+      const radius = this.gust ? (now - this.gust.at) * 2000 : 0;
+      ghost(ctx, this.a, 0.72 * clamp((age - 2) / 2.5) * (this.gust ? clamp(1 - radius / 1500) : 1));
+      for (const f of this.flowers) {
+        if (this.gust && !f.back) {
+          const d = Math.hypot(f.x - this.gust.x, f.y - this.gust.y);
+          if (d <= radius && d > this.gust.last) {
+            f.shedAt = now;
+            if (Math.random() < 0.09) this.petalsFrom(f, (f.x - this.gust.x) / (d || 1) * 340 + 190, (f.y - this.gust.y) / (d || 1) * 340 - 100, 1);
+          }
+        }
+        const t = (age - f.delay) / 0.9;
+        if (t < 0) {                                             // pollen drifting to its place
+          const k = clamp((age - f.delay + 1.4) / 1.4);
+          if (k <= 0 || f.r < 14) continue;
+          const e = k * k * (3 - 2 * k);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = '#ffd9ea';
+          ctx.fillRect(f.fromX + (f.x - f.fromX) * e, f.fromY + (f.y - f.fromY) * e, 6, 6);
+          continue;
+        }
+        let scale = t < 1 ? easeOutBack(t) : 1, spin = t < 1 ? (1 - t) * 2.4 : 0;
+        const since = now - f.shedAt;
+        if (since < 3.4) scale *= since < 0.18 ? 1 - since / 0.18 * 0.85 : since < 1.8 ? 0.15 : 0.15 + 0.85 * easeOutBack((since - 1.8) / 1.6);
+        this.put(ctx, f, scale, spin);
       }
-      const t = (age - f.delay) / 0.9;
-      let x = f.x, y = f.y, scale = 1, spin = 0;
-      if (t < 0) {                                               // pollen drifting to its place
-        const k = clamp((age - f.delay + 1.4) / 1.4);
-        if (k <= 0 || f.r < 14) continue;
-        const e = k * k * (3 - 2 * k);
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalAlpha = 0.8 * k;
-        ctx.fillStyle = '#ffd9ea';
-        ctx.fillRect(f.fromX + (f.x - f.fromX) * e, f.fromY + (f.y - f.fromY) * e, 4, 4);
-        continue;
-      }
-      if (t < 1) { scale = easeOutBack(t); spin = (1 - t) * 2.4; }
-      const since = now - f.shedAt;
-      if (since < 3.4) {                                         // bare for a moment, then regrows
-        scale *= since < 0.18 ? 1 - since / 0.18 * 0.85 : since < 1.8 ? 0.15 : 0.15 + 0.85 * easeOutBack((since - 1.8) / 1.6);
-        if (since > 1.8) spin += (3.4 - since) * 1.2;
-      }
-      x += Math.sin(now * 1.3 + f.phase + f.y * 0.004) * 2;
-      y += Math.cos(now * 1.1 + f.phase + f.x * 0.004) * 1.6;
-      const k = f.r * 2.7 * scale / LS;
-      const a = f.angle + spin + Math.sin(now * 0.8 + f.phase) * 0.1;
-      const cos = Math.cos(a) * k, sin = Math.sin(a) * k;
-      ctx.setTransform(cos, sin, -sin, cos, x, y);
-      ctx.globalAlpha = 1;
-      ctx.drawImage(f.img, -LH, -LH);
+      if (this.gust) { this.gust.last = radius; if (radius > 3100 && now - this.gust.at > 5) { this.gust = null; this.stale = true; } }
     }
-    if (this.gust) { this.gust.last = radius; if (radius > 3100) this.gust = null; }
     for (const h of this.heroes) {
       const t = clamp((age - h.delay) / 1.5);
       if (t <= 0) continue;
-      const k = h.r * 2.15 * easeOutBack(t) / 640, a = h.angle + (1 - t) * 1.6 + Math.sin(now * 0.6 + h.angle) * 0.05;
-      ctx.setTransform(Math.cos(a) * k, Math.sin(a) * k, -Math.sin(a) * k, Math.cos(a) * k, h.x, h.y);
-      ctx.globalAlpha = 1;
+      const k = h.r * 2.15 * easeOutBack(t) / 640 * Q, a = h.angle + (1 - t) * 1.6 + Math.sin(now * 0.6 + h.angle) * 0.05;
+      ctx.setTransform(Math.cos(a) * k / Q, Math.sin(a) * k / Q, -Math.sin(a) * k / Q, Math.cos(a) * k / Q, h.x, h.y);
       ctx.drawImage(h.img, -320, -320);
     }
-
-    if (age > 5 && Math.random() < 0.14 && this.flowers.length) {
-      const f = this.flowers[(Math.random() * this.flowers.length) | 0];
-      if (!f.back) { const when = f.shedAt; this.shed(f, 40, 25, 1); f.shedAt = when; }
+    // petals drift off now and then, and wherever the cursor brushes; the flowers stay, so the face stays clear
+    if (age > 4 && this.flowers.length) {
+      for (let tries = 0; tries < (pointer.active ? 90 : 1); tries++) {
+        const f = this.flowers[(Math.random() * this.flowers.length) | 0];
+        if (f.back) continue;
+        if (pointer.active ? Math.hypot(f.x - pointer.x, f.y - pointer.y) < 140 : Math.random() < 0.14)
+          this.petalsFrom(f, 40, -30, 1);
+      }
     }
     this.petals = this.petals.filter(p => (p.life += dt) < p.max);
     for (const p of this.petals) {
@@ -319,7 +318,7 @@ const Vinyl = {
     this.a = a;
     this.rings = [];
     for (let r = 14; r < 1180; r += 13) {
-      const count = Math.max(60, Math.round(TAU * r / 9)), ring = { r, pts: [] };
+      const count = Math.max(48, Math.round(TAU * r / 14)), ring = { r, pts: [] };
       for (let k = 0; k <= count; k++) {
         const t = k / count * TAU, cos = Math.cos(t), sin = Math.sin(t);
         ring.pts.push({ cos, sin, i: indexAt(FACE.x + cos * r, FACE.y + sin * r),
@@ -345,6 +344,7 @@ const Vinyl = {
     paintBackdrop(ctx, '#1c0710', '#030102');
     ctx.fillStyle = '#0b0608';
     ctx.beginPath(); ctx.arc(FACE.x, FACE.y, 1195, 0, TAU); ctx.fill();
+    ghost(ctx, this.a, 0.26 * clamp(age / 3));
     const stops = PALETTES[paletteIndex].stops || [[70, 40, 34], [190, 130, 100], [255, 236, 214]];
     const colour = ctx.createLinearGradient(0, FACE.y - 800, 0, FACE.y + 900);
     colour.addColorStop(0, rgb(stops[stops.length - 3]));
@@ -396,7 +396,7 @@ const Vinyl = {
 // ================================================================ 3. THREAD PORTRAIT
 const Thread = {
   name: 'Thread Portrait',
-  PINS: 260, layer: makeCanvas(W, H), ghost: makeCanvas(AW, AH), pins: [], need: null, lines: [], pin: 0, count: 0, live: false,
+  PINS: 260, layer: makeCanvas(W / 2, H / 2), pins: [], need: null, lines: [], pin: 0, count: 0, live: false,
 
   layout(a, live) {
     this.live = !!live;
@@ -413,12 +413,7 @@ const Thread = {
   },
 
   setTarget(a) {
-    const g = this.ghost.getContext('2d'), img = g.createImageData(AW, AH), stops = PALETTES[paletteIndex].stops;
-    for (let i = 0; i < AW * AH; i++) {
-      const c = stops ? stops[3] : [255, 214, 180];
-      img.data.set([c[0], c[1], c[2], 255 * Math.pow(a.tone[i], 1.6) * a.alpha[i] * frameFade((i % AW) * W / AW, ((i / AW) | 0) * H / AH)], i * 4);
-    }
-    g.putImageData(img, 0, 0);
+    this.a = a;
     for (let i = 0; i < AW * AH; i++) this.target[i] = clamp(Math.pow(a.tone[i], 1.7) + a.edge[i] * 0.35) * (0.05 + 0.95 * a.alpha[i]);
   },
 
@@ -431,7 +426,9 @@ const Thread = {
   replay() {
     this.lines = []; this.pin = 0; this.count = 0;
     if (this.target) this.need.set(this.target);
-    this.layer.getContext('2d').clearRect(0, 0, W, H);
+    const g = this.layer.getContext('2d');
+    g.setTransform(0.5, 0, 0, 0.5, 0, 0);
+    g.clearRect(0, 0, W, H);
   },
   burst() { this.replay(); },
 
@@ -472,23 +469,21 @@ const Thread = {
     paintBackdrop(ctx, '#120c14', '#040305');
     const g = this.layer.getContext('2d'), limit = this.live ? 2800 : 6500;
     let current = null;
-    for (let k = 0; k < (this.live ? 70 : 24); k++) {
+    for (let k = 0; k < (this.live ? 30 : 18); k++) {
       if (!this.live && this.count >= limit) break;
       if (this.lines.length >= limit) {                          // camera: retire the oldest thread
         const old = this.lines.shift();
         this.walk(this.pins[old[0]], this.pins[old[1]], i => { this.need[i] += 0.13; });
-        this.stroke(g, old, 0.2, 'destination-out');
+        this.stroke(g, old, 0.16, 'destination-out');
       }
       const line = this.nextLine();
       if (!line) { this.pin = (this.pin + 97) % this.PINS; continue; }
       current = line;
       this.lines.push(current);
-      this.stroke(g, current, 0.22, 'source-over');
+      this.stroke(g, current, 0.17, 'source-over');
     }
-    ctx.globalAlpha = this.live ? 0.62 : 0.3 * clamp(this.count / 5000);
-    ctx.drawImage(this.ghost, 0, 0, W, H);
-    ctx.globalAlpha = 1;
-    ctx.drawImage(this.layer, 0, 0);
+    ghost(ctx, this.a, this.live ? 0.66 : 0.15 + 0.5 * clamp(this.count / 4500));
+    ctx.drawImage(this.layer, 0, 0, W, H);
     if (current && this.count < limit) { this.stroke(ctx, current, 0.95, 'source-over'); }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -505,7 +500,8 @@ const Stardust = {
   layout(a, live) {
     seed = 21;
     this.stars = [];
-    const want = live ? 11000 : 26000;
+    this.a = a;
+    const want = live ? 8000 : 15000;
     for (let tries = 0; this.stars.length < want && tries < want * 20; tries++) {
       const x = rand() * W, y = rand() * H, i = indexAt(x, y);
       const weight = live ? 1 : (0.1 + a.tone[i] * 0.9 + a.edge[i]) * (0.06 + 0.94 * a.alpha[i]);
@@ -533,10 +529,11 @@ const Stardust = {
   },
 
   update(a) {
+    this.a = a;
     for (const s of this.stars) {
       const tone = a.tone[s.i] * (0.25 + 0.75 * a.alpha[s.i]);
       s.img = this.sprite(shade(a, s.i, tone));
-      s.size = (5 + 12 * tone) * s.k;
+      s.size = (7 + 13 * tone) * s.k;
     }
   },
 
@@ -552,6 +549,7 @@ const Stardust = {
   draw(ctx, now, age, dt, pointer) {
     paintBackdrop(ctx, '#0c0a1c', '#020208');
     const damp = Math.pow(0.035, dt), pull = 20 * clamp(age / 2.5);
+    ghost(ctx, this.a, 0.34 * clamp((age - 1) / 2));
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = 0.85;
     for (const s of this.stars) {
@@ -573,12 +571,14 @@ const Stardust = {
 // ================================================================ 5. NEON SIGN
 const Neon = {
   name: 'Neon Sign',
-  paths: [], total: 1, flickerAt: -9, now: 0,
+  paths: [], flickerAt: -9, now: 0, a: null, cache: layer(), stale: true,
 
   layout(a) { this.update(a); },
 
   // contour lines of the face (marching squares), strongest edges only
   update(a) {
+    this.a = a;
+    this.stale = true;
     const field = a.soft, step = 2, sx = W / AW, sy = H / AH;
     this.paths = [0.2, 0.4, 0.6, 0.8].map(level => {
       const segs = [];
@@ -602,42 +602,51 @@ const Neon = {
   replay() {},
   burst() { this.flickerAt = this.now; },
 
-  draw(ctx, now, age, dt, pointer) {
-    this.now = now;
-    paintBackdrop(ctx, '#140a1e', '#030207');
+  tubes(g, edge) {
+    paintBackdrop(g, '#140a1e', '#030207');
+    ghost(g, this.a, 0.3 * clamp(edge / H));
     const stops = PALETTES[paletteIndex].stops;
     const colours = stops ? [stops[1], stops[2], stops[3], stops[4]] : [[130, 60, 255], [255, 40, 150], [60, 220, 255], [255, 236, 200]];
-    const drawn = clamp(age / 4.5), edge = H * 0.04 + drawn * H * 0.96;
-    ctx.lineCap = 'round';
-    ctx.globalCompositeOperation = 'lighter';
+    g.lineCap = 'round';
+    g.globalCompositeOperation = 'lighter';
     this.paths.forEach((segs, n) => {
-      const bad = now - this.flickerAt < 1.2 ? Math.random() < 0.45 : Math.sin(now * 31 + n * 9) > 0.995;
-      const power = bad ? 0.2 : 1;
       const path = new Path2D();
       for (const s of segs) {
         if (s[1] > edge) continue;
-        const near = pointer.active ? Math.max(0, 1 - Math.hypot(s[0] - pointer.x, s[1] - pointer.y) / 220) : 0;
-        const shake = near * 14;
-        path.moveTo(s[0] + Math.sin(now * 40 + s[1]) * shake, s[1]);
-        path.lineTo(s[2] + Math.sin(now * 40 + s[3]) * shake, s[3]);
+        path.moveTo(s[0], s[1]);
+        path.lineTo(s[2], s[3]);
       }
-      for (const [width, alpha, white] of [[26, 0.07, 0], [12, 0.18, 0], [5, 0.85, 0], [1.8, 0.8, 190]]) {
-        ctx.lineWidth = width;
-        ctx.globalAlpha = alpha * power;
-        ctx.strokeStyle = rgb(colours[n], 1, white);
-        ctx.stroke(path);
+      for (const [width, alpha, white] of [[20, 0.1, 0], [8, 0.4, 0], [4, 0.9, 0], [1.8, 0.85, 190]]) {
+        g.lineWidth = width;
+        g.globalAlpha = alpha;
+        g.strokeStyle = rgb(colours[n], 1, white);
+        g.stroke(path);
       }
     });
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
-    if (drawn < 1) { ctx.fillStyle = '#fff'; ctx.fillRect(W * 0.1, edge, W * 0.8, 3); }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+  },
+
+  draw(ctx, now, age) {
+    this.now = now;
+    const drawn = clamp(age / 4.5), edge = H * 0.04 + drawn * H * 0.96;
+    if (drawn < 1) {
+      this.tubes(ctx, edge);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(W * 0.1, edge, W * 0.8, 3);
+      return;
+    }
+    if (this.cache.fit() || this.stale) { this.tubes(this.cache.g, H); this.stale = false; }
+    ctx.drawImage(this.cache, 0, 0, W, H);
+    const flicker = now - this.flickerAt < 1.2 ? Math.random() < 0.45 : Math.sin(now * 31) > 0.995;
+    if (flicker) { ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, W, H); }
   },
 };
 
 // ================================================================ 6. LIQUID CHROME (WebGL)
 const Chrome = {
   name: 'Liquid Chrome',
-  gl: null, canvas: makeCanvas(W / 2 * 1.5, H / 2 * 1.5), ripples: [], now: 0, failed: false,
+  gl: null, canvas: makeCanvas(720, 1280), ripples: [], now: 0, failed: false,
 
   setup() {
     const gl = this.canvas.getContext('webgl', { preserveDrawingBuffer: true });

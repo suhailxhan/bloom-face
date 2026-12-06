@@ -20,6 +20,7 @@
     <button id="colour"><i class="dot"></i><span id="colourName">Colour</span></button>
     <button id="auto"><i>∞</i><span>Auto show</span></button>
     <button id="music"><i>♫</i><span>Add music</span></button>
+    <button id="mute"><i id="muteIcon">🔊</i><span id="muteText">Mute</span></button>
     <button id="replay"><i>↻</i><span>Replay</span></button>
     <button id="record" class="rec"><i>●</i><span id="recordText">Record</span></button>
     <button id="save"><i>⤓</i><span>Save</span></button>
@@ -28,7 +29,7 @@
   <section id="intro">
     <p class="eyebrow">Your face, as living art</p>
     <h1><span>BLOOM</span><span>FACE</span></h1>
-    <p class="sub">Lilies · ASCII · Vinyl · Thread · Stardust · Neon · Chrome</p>
+    <p class="sub">Lilies · ASCII · Fireworks · Vinyl · Thread · Stardust · Neon · Chrome</p>
     <div class="actions">
       <button id="introUpload" class="primary">Upload photo or video</button>
       <button id="introCamera">Open camera</button>
@@ -38,7 +39,7 @@
   </section>
 
   <div id="crop" hidden>
-    <p>Drag to move. Keep your face inside the oval.</p>
+    <p>Drag to move. Keep your face inside the square.</p>
     <canvas id="cropView" width="360" height="640"></canvas>
     <input id="zoom" type="range" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
     <div>
@@ -52,6 +53,8 @@
   <script src="core.js"></script>
   <script src="looks.js"></script>
   <script src="ascii.js"></script>
+  <script src="fireworks.js"></script>
+  <script src="music.js"></script>
   <script src="fx.js"></script>
   <script src="app.js"></script>
 </body>

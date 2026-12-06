@@ -17,6 +17,8 @@ const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const PALETTES = [
   { name: 'Natural', stops: null },
   { name: 'Stargazer', stops: [[38, 6, 24], [128, 18, 72], [222, 62, 132], [250, 160, 192], [255, 242, 245]] },
+  { name: 'Terminal', dark: true, stops: [[0, 14, 3], [0, 88, 24], [0, 176, 52], [56, 245, 100], [214, 255, 222]] },
+  { name: 'Black', dark: true, stops: [[10, 10, 11], [66, 66, 70], [132, 132, 138], [206, 206, 212], [255, 255, 255]] },
   { name: 'Blue', stops: [[6, 10, 36], [20, 42, 124], [36, 100, 220], [112, 184, 250], [234, 248, 255]] },
   { name: 'Orchid', stops: [[26, 6, 42], [80, 18, 124], [160, 50, 204], [224, 130, 234], [253, 234, 255]] },
   { name: 'Sunset', stops: [[30, 4, 14], [130, 10, 36], [232, 48, 40], [255, 150, 60], [255, 238, 196]] },
@@ -40,8 +42,8 @@ function shade(a, i, tone = a.tone[i]) {
 
 const indexAt = (x, y) => clamp((y * AH / H) | 0, 0, AH - 1) * AW + clamp((x * AW / W) | 0, 0, AW - 1);
 
-// the portrait fades towards the edges and the bottom
-const frameFade = (x, y) => clamp((1.12 - Math.hypot((x - W / 2) / (W * 0.62), (y - H * 0.45) / (H * 0.50))) / 0.28);
+// the portrait keeps a square-edged frame that only softens at the very border
+const frameFade = (x, y) => clamp(Math.min(x, W - x) / (W * 0.07) + 0.15) * clamp(Math.min(y, H - y) / (H * 0.07) + 0.15);
 
 // ---------------------------------------------------------------- photo enhancement
 function boxBlur(src, w, h, r) {
@@ -109,7 +111,7 @@ function findBackground(px) {
     for (const j of [x < AW - 1 ? i + 1 : -1, x > 0 ? i - 1 : -1, y < AH - 1 ? i + AW : -1, y > 0 ? i - AW : -1]) {
       if (j < 0 || seen[j]) continue;
       const jx = j % AW, jy = (j / AW) | 0;
-      if (((jx - AW / 2) / (AW * 0.24)) ** 2 + ((jy - AH * 0.43) / (AH * 0.16)) ** 2 < 1) continue;   // keep the face
+      if (Math.abs(jx - AW / 2) < AW * 0.22 && Math.abs(jy - AH * 0.43) < AH * 0.14) continue;   // keep the face
       seen[j] = 1;
       if (dist(j, px[i * 4], px[i * 4 + 1], px[i * 4 + 2]) < 14 && refs.some(c => dist(j, ...c) < 46)) queue.push(j);
     }
@@ -137,11 +139,11 @@ function analyse(image, live = false, ref = null) {
   const high = ref ? ref.high : Math.max(low + 0.25, sample[(sample.length * 0.985) | 0] || 1);
   for (let i = 0; i < n; i++) lum[i] = clamp((lum[i] - low) / (high - low));
 
-  const eq = equalise(lum), small = boxBlur(lum, AW, AH, 1), wide = boxBlur(lum, AW, AH, 10);
+  const eq = live ? lum : equalise(lum), small = boxBlur(lum, AW, AH, 1), wide = boxBlur(lum, AW, AH, 10);
   const tone = new Float32Array(n), edge = new Float32Array(n), alpha = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const mixed = lum[i] * 0.65 + eq[i] * 0.35;
-    tone[i] = clamp(mixed + (lum[i] - wide[i]) * 0.55 + (lum[i] - small[i]) * 1.3);   // sharpen
+    tone[i] = clamp(mixed + (lum[i] - wide[i]) * 0.65 + (lum[i] - small[i]) * 1.7);   // sharpen
     alpha[i] = back && back[i] ? 0 : 1;
   }
   for (let y = 1; y < AH - 1; y++) for (let x = 1; x < AW - 1; x++) {
@@ -155,9 +157,61 @@ function analyse(image, live = false, ref = null) {
 }
 
 function paintBackdrop(ctx, inner = '#190d1f', outer = '#050307') {
+  if (PALETTES[paletteIndex].dark) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); return; }
   const g = ctx.createRadialGradient(W / 2, H * 0.44, 100, W / 2, H * 0.44, H * 0.62);
   g.addColorStop(0, inner);
   g.addColorStop(1, outer);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
+}
+
+// ---------------------------------------------------------------- likeness layer
+// A soft copy of the enhanced photo in the current colours. Looks draw it faintly underneath
+// so the person stays recognisable.
+const GHOST = makeCanvas(AW, AH), ghostCtx = GHOST.getContext('2d');
+let ghostFor = null, ghostPalette = -1, ghostMask = null, ghostImage = null;
+
+function ghost(ctx, a, alpha) {
+  if (ghostFor !== a || ghostPalette !== paletteIndex) {
+    ghostFor = a;
+    ghostPalette = paletteIndex;
+    ghostMask = ghostMask || Float32Array.from({ length: AW * AH }, (_, i) => frameFade((i % AW) * W / AW, ((i / AW) | 0) * H / AH));
+    ghostImage = ghostImage || ghostCtx.createImageData(AW, AH);
+    const d = ghostImage.data, stops = PALETTES[paletteIndex].stops;
+    const table = stops && Array.from({ length: 256 }, (_, v) => gradient(v / 255, stops));
+    for (let i = 0; i < AW * AH; i++) {
+      const j = i * 4, t = a.tone[i];
+      if (table) {
+        const c = table[(t * 255) | 0];
+        d[j] = c[0]; d[j + 1] = c[1]; d[j + 2] = c[2];
+      } else {
+        const gain = (16 + t * 232) / Math.max(24, 0.299 * a.px[j] + 0.587 * a.px[j + 1] + 0.114 * a.px[j + 2]);
+        d[j] = a.px[j] * gain; d[j + 1] = a.px[j + 1] * gain; d[j + 2] = a.px[j + 2] * gain;
+      }
+      d[j + 3] = 255 * (0.12 + 0.88 * a.alpha[i]) * ghostMask[i];
+    }
+    ghostCtx.putImageData(ghostImage, 0, 0);
+  }
+  const before = ctx.globalAlpha;
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(GHOST, 0, 0, W, H);
+  ctx.globalAlpha = before;
+}
+
+// ---------------------------------------------------------------- render resolution
+// Looks are written in 1440 x 2560 units. Q scales the real pixels so we never draw more than the screen shows.
+let Q = 0.5;
+
+// a canvas the size of the screen image that still accepts 1440 x 2560 coordinates
+function layer() {
+  const c = makeCanvas(1, 1);
+  c.fit = () => {
+    const w = Math.round(W * Q), h = Math.round(H * Q);
+    const changed = c.width !== w || c.height !== h;
+    if (changed) { c.width = w; c.height = h; }
+    c.g = c.g || c.getContext('2d');
+    c.g.setTransform(Q, 0, 0, Q, 0, 0);
+    return changed;
+  };
+  return c;
 }

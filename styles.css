@@ -3,24 +3,20 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; overflow: hidden; background: var(--night); color: var(--ink); font: 14px/1.4 "Space Grotesk", system-ui, sans-serif; }
 
-/* drifting light behind everything */
-.aurora { position: fixed; inset: 0; overflow: hidden; filter: blur(90px); opacity: .55; }
-.aurora b { position: absolute; width: 46vmax; height: 46vmax; border-radius: 50%; animation: drift 17s ease-in-out infinite alternate; }
-.aurora b:nth-child(1) { background: var(--pink); left: -16vmax; top: -10vmax; opacity: .5; }
-.aurora b:nth-child(2) { background: var(--violet); right: -14vmax; top: 20vh; animation-delay: -6s; opacity: .55; }
-.aurora b:nth-child(3) { background: var(--cyan); left: 20vw; bottom: -30vmax; animation-delay: -11s; opacity: .22; }
-@keyframes drift { to { transform: translate(9vmax, 7vmax) scale(1.25); } }
+/* still coloured light behind everything (cheap to draw) */
+.aurora { position: fixed; inset: 0; pointer-events: none; background:
+  radial-gradient(circle at 8% 4%, rgba(255, 61, 139, .3), transparent 42%),
+  radial-gradient(circle at 96% 42%, rgba(139, 92, 255, .32), transparent 40%),
+  radial-gradient(circle at 30% 108%, rgba(56, 225, 255, .14), transparent 42%); }
 
 /* the portrait, framed like a phone screen with a turning light around it */
 .frame {
   position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  height: min(96vh, calc((100vw - 24px) * 16 / 9)); aspect-ratio: 9 / 16; border-radius: 26px; padding: 2px;
-  background: conic-gradient(from var(--turn), var(--pink), transparent 25%, var(--violet) 50%, transparent 75%, var(--pink));
-  box-shadow: 0 0 80px rgba(255, 61, 139, .28), 0 30px 80px rgba(0, 0, 0, .6); animation: turn 7s linear infinite;
+  height: min(96vh, calc((100vw - 24px) * 16 / 9)); aspect-ratio: 9 / 16; border-radius: 14px; padding: 2px;
+  background: linear-gradient(160deg, var(--pink), transparent 30%, var(--violet) 70%, var(--cyan));
+  box-shadow: 0 0 60px rgba(255, 61, 139, .22);
 }
-@property --turn { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
-@keyframes turn { to { --turn: 360deg; } }
-#stage { display: block; width: 100%; height: 100%; border-radius: 24px; background: #000; touch-action: none; cursor: crosshair; }
+#stage { display: block; width: 100%; height: 100%; border-radius: 12px; background: #000; touch-action: none; cursor: crosshair; }
 
 button {
   font: inherit; font-weight: 500; color: inherit; cursor: pointer; border-radius: 999px; padding: 11px 20px;
@@ -32,8 +28,8 @@ button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 button.primary, button.on, button.live { background: linear-gradient(100deg, var(--pink), var(--violet)); border-color: transparent; box-shadow: 0 6px 24px rgba(255, 61, 139, .45); }
 button i { font-style: normal; display: inline-block; width: 1.4em; text-align: center; }
 
-.glass { position: fixed; display: flex; gap: 6px; padding: 8px; border-radius: 22px; background: rgba(14, 9, 24, .55); border: 1px solid rgba(255, 255, 255, .1); backdrop-filter: blur(18px); transition: opacity .4s, transform .4s; }
-.glass button { display: flex; align-items: center; gap: 8px; padding: 9px 13px; border-radius: 14px; white-space: nowrap; }
+.glass { position: fixed; max-height: calc(100vh - 16px); display: flex; gap: 6px; padding: 8px; border-radius: 22px; background: rgba(14, 9, 24, .9); border: 1px solid rgba(255, 255, 255, .1); transition: opacity .4s, transform .4s; }
+.glass button { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 9px 13px; border-radius: 14px; white-space: nowrap; }
 #looks { left: 18px; top: 50%; transform: translateY(-50%); flex-direction: column; }
 #bar { right: 18px; top: 50%; transform: translateY(-50%); flex-direction: column; }
 #looks kbd { margin-left: auto; padding-left: 14px; font: 11px ui-monospace, monospace; opacity: .5; }
@@ -57,7 +53,7 @@ body.quiet #bar { opacity: 0; pointer-events: none; transform: translate(16px, -
 
 #intro, #crop { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; text-align: center; }
 #intro[hidden], #crop[hidden] { display: none; }
-#intro { background: radial-gradient(circle at 50% 45%, rgba(6, 4, 11, .55), rgba(6, 4, 11, .92) 70%); backdrop-filter: blur(5px); }
+#intro { background: radial-gradient(circle at 50% 45%, rgba(6, 4, 11, .55), rgba(6, 4, 11, .92) 70%); }
 .eyebrow { letter-spacing: .42em; text-transform: uppercase; font-size: 12px; color: var(--cyan); }
 h1 { font: 800 clamp(56px, 13vw, 150px)/.86 Syne, "Space Grotesk", sans-serif; letter-spacing: -.02em; }
 h1 span { display: block; background: linear-gradient(95deg, #fff, var(--pink), var(--violet), var(--cyan), #fff); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shine 6s linear infinite, rise .9s cubic-bezier(.2, .9, .2, 1) both; filter: drop-shadow(0 8px 30px rgba(255, 61, 139, .4)); }
@@ -73,4 +69,4 @@ h1 span + span { animation-delay: 0s, .12s; }
 #zoom { width: min(320px, 80%); accent-color: var(--pink); }
 #crop div { display: flex; gap: 10px; }
 
-@media (prefers-reduced-motion: reduce) { .aurora b, .frame, h1 span { animation: none; } }
+@media (prefers-reduced-motion: reduce) { h1 span { animation: none; } }
